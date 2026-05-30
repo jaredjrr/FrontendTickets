@@ -1,49 +1,78 @@
-import { PaginatedResponse, Ticket, HistorialTicket, SLA, EstadoTicket, Area, Rol, CreateUsuarioDTO, UsuarioSesion } from '@/types';
 import {
-  MOCK_TICKETS,
-  MOCK_HISTORIAL,
-  MOCK_ESTADOS,
-  MOCK_SLA,
-} from './mock';
+  PaginatedResponse,
+  Ticket,
+  HistorialTicket,
+  SLA,
+  EstadoTicket,
+  CategoriaTicket,
+  Prioridad,
+  Area,
+  Rol,
+  CreateUsuarioDTO,
+  UsuarioSesion,
+} from '@/types';
+import { MOCK_TICKETS, MOCK_HISTORIAL, MOCK_ESTADOS, MOCK_SLA } from './mock';
 
-// ─── Modo mock: true = sin backend, false = API real ─────────────────────────
-export const MOCK_MODE = true;
+// ─── Configuración ───────────────────────────────────────────────────────────
+// MOCK_MODE: cuando es true, la app funciona sin backend (datos simulados).
+export const MOCK_MODE = process.env.NEXT_PUBLIC_MOCK_MODE === 'true';
 
-// CORRECCIÓN: Usar la variable de entorno para la URL de la API
-const BASE_URL = 'http://localhost:8080/api';
+// URL base del backend Spring Boot (incluye el contexto /api).
+const BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api';
 
-const delay = (ms = 400) => new Promise((r) => setTimeout(r, ms));
+const delay = (ms = 300) => new Promise((r) => setTimeout(r, ms));
 
-// Estado mutable de tickets en memoria (para que atender/cerrar funcione en mock)
-let _tickets: Ticket[] = JSON.parse(JSON.stringify(MOCK_TICKETS));
-let _historial: Record<number, HistorialTicket[]> = JSON.parse(JSON.stringify(MOCK_HISTORIAL));
-let _nextHistId = 100;
+/** Lee el usuario autenticado almacenado en el navegador (si existe). */
+function currentUser(): UsuarioSesion | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const s = localStorage.getItem('auth_user');
+    return s ? (JSON.parse(s) as UsuarioSesion) : null;
+  } catch {
+    return null;
+  }
+}
 
+/** Identificador del usuario autenticado, usado para registrar responsables. */
+function currentUserId(): number | undefined {
+  return currentUser()?.id;
+}
+
+/** Token JWT almacenado tras el login. */
+function authToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return localStorage.getItem('auth_token');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Cliente HTTP genérico. Adjunta el token JWT (Authorization: Bearer),
+ * serializa/deserializa JSON, propaga el mensaje de error del backend (campo
+ * `message`) y redirige al login ante un 401.
+ */
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = authToken();
   const headers: HeadersInit = {
     'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...options.headers,
   };
-  // Asegurarnos de que el MOCK_MODE no afecte a las llamadas de adminApi
-  const isMocking = MOCK_MODE && !options.headers?.['X-Disable-Mock'];
-  if (isMocking && path.startsWith('/usuarios')) {
-      // No hacer mock para las llamadas de admin
-  } else if (isMocking) {
-      // Lógica de mock para otras llamadas si es necesario
-  }
 
-  const res = await fetch(`${BASE_URL}${path}`, {
-    ...options,
-    headers,
-  });
+  const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
+
   if (res.status === 401) {
     try {
       localStorage.removeItem('auth_user');
+      localStorage.removeItem('auth_token');
     } finally {
-      window.location.href = '/login';
+      if (typeof window !== 'undefined') window.location.href = '/login';
     }
     throw new Error('No autorizado');
   }
+
   if (!res.ok) {
     const errText = await res.text();
     try {
@@ -53,57 +82,53 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       throw new Error(errText || `Error desconocido (${res.status})`);
     }
   }
+
   const text = await res.text();
-  return text ? JSON.parse(text) : ({} as T);
+  return text ? (JSON.parse(text) as T) : ({} as T);
 }
 
 // ─── AUTH ─────────────────────────────────────────────────────────────────────
 export const authApi = {
-  login: (credentials: { identifier: string; password: string }) => {
-    return request<UsuarioSesion>('/usuarios/login', {
+  /** Autentica al usuario (POST /api/auth/login). */
+  login: (credentials: { identifier: string; password: string }) =>
+    request<UsuarioSesion>('/auth/login', {
       method: 'POST',
       body: JSON.stringify(credentials),
-    });
-  },
-  logout: () => Promise.resolve(),
+    }),
+  /** Cierra sesión y registra el evento de auditoría en el backend. */
+  logout: () => request<void>('/auth/logout', { method: 'POST' }).catch(() => undefined),
 };
 
-// ─── ADMIN ────────────────────────────────────────────────────────────────────
+// ─── ADMIN (catálogos de usuario) ──────────────────────────────────────────────
 export const adminApi = {
-  getRoles: () => {
-    return request<Rol[]>('/usuarios/roles', { headers: { 'X-Disable-Mock': 'true' } });
-  },
-  getAreas: () => {
-    return request<Area[]>('/usuarios/areas', { headers: { 'X-Disable-Mock': 'true' } });
-  },
-  createUser: (data: CreateUsuarioDTO) => {
-    return request<UsuarioSesion>('/usuarios', {
-      method: 'POST',
-      body: JSON.stringify(data),
-      headers: { 'X-Disable-Mock': 'true' },
-    });
-  },
+  getRoles: () => request<Rol[]>('/roles'),
+  getAreas: () => request<Area[]>('/areas'),
+  createUser: (data: CreateUsuarioDTO) =>
+    request<UsuarioSesion>('/usuarios', { method: 'POST', body: JSON.stringify(data) }),
 };
-
 
 // ─── TICKETS ──────────────────────────────────────────────────────────────────
 export const ticketsApi = {
-  getAssigned: (params?: { estado?: string; page?: number; per_page?: number }) => {
+  getAssigned: (params?: { estado?: string; idTecnico?: number; page?: number; per_page?: number }) => {
     if (MOCK_MODE) {
       return delay().then(() => {
-        let data = [..._tickets];
+        let data = [...MOCK_TICKETS];
         if (params?.estado) data = data.filter((t) => t.estado?.codigo === params.estado);
         return { data, total: data.length, page: 1, per_page: data.length } as PaginatedResponse<Ticket>;
       });
     }
-    const qs = new URLSearchParams(params as Record<string, string>).toString();
+    const qs = new URLSearchParams(
+      Object.entries(params || {})
+        .filter(([, v]) => v !== undefined && v !== null && v !== '')
+        .map(([k, v]) => [k, String(v)])
+    ).toString();
     return request<PaginatedResponse<Ticket>>(`/tickets/assigned${qs ? `?${qs}` : ''}`);
   },
 
   getById: (id: number) => {
     if (MOCK_MODE) {
       return delay().then(() => {
-        const t = _tickets.find((t) => t.id_ticket === id);
+        const t = MOCK_TICKETS.find((x) => x.id_ticket === id);
         if (!t) throw new Error('Ticket no encontrado');
         return t;
       });
@@ -111,90 +136,180 @@ export const ticketsApi = {
     return request<Ticket>(`/tickets/${id}`);
   },
 
+  create: (payload: {
+    id_usuario_solicitante: number;
+    id_categoria: number;
+    id_area?: number;
+    id_prioridad?: number;
+    titulo: string;
+    descripcion: string;
+  }) => request<Ticket>('/tickets', { method: 'POST', body: JSON.stringify(payload) }),
+
   atender: (id: number) => {
-    if (MOCK_MODE) {
-      return delay().then(() => {
-        const t = _tickets.find((t) => t.id_ticket === id);
-        if (!t) throw new Error('Ticket no encontrado');
-        t.id_estado = 2;
-        t.estado = MOCK_ESTADOS.find(e => e.id_estado === 2);
-        const h: HistorialTicket = {
-          id_historial: _nextHistId++,
-          id_ticket: id,
-          id_estado_anterior: 1,
-          id_estado_nuevo: 2,
-          fecha_change: new Date().toISOString(),
-          id_usuario_responsable: 1,
-          nombre_usuario_responsable: 'Admin',
-          nota: 'El técnico ha comenzado a revisar el ticket.',
-        };
-        if (!_historial[id]) _historial[id] = [];
-        _historial[id].unshift(h);
-        return t;
-      });
-    }
-    return request<Ticket>(`/tickets/${id}/atender`, { method: 'POST' });
+    const idTecnico = currentUserId();
+    const qs = idTecnico ? `?idTecnico=${idTecnico}` : '';
+    return request<Ticket>(`/tickets/${id}/atender${qs}`, { method: 'POST' });
   },
 
-  cerrar: (id: number, nota: string) => {
-    if (MOCK_MODE) {
-      return delay().then(() => {
-        const t = _tickets.find((t) => t.id_ticket === id);
-        if (!t) throw new Error('Ticket no encontrado');
-        t.id_estado = 3;
-        t.estado = MOCK_ESTADOS.find(e => e.id_estado === 3);
-        const h: HistorialTicket = {
-          id_historial: _nextHistId++,
-          id_ticket: id,
-          id_estado_anterior: 2,
-          id_estado_nuevo: 3,
-          fecha_change: new Date().toISOString(),
-          id_usuario_responsable: 1,
-          nombre_usuario_responsable: 'Admin',
-          nota,
-        };
-        if (!_historial[id]) _historial[id] = [];
-        _historial[id].unshift(h);
-        return t;
-      });
-    }
-    return request<Ticket>(`/tickets/${id}/cerrar`, { method: 'POST', body: JSON.stringify({ nota }) });
-  },
+  cerrar: (id: number, body: { comentario: string }) =>
+    request<Ticket>(`/tickets/${id}/cerrar`, {
+      method: 'POST',
+      body: JSON.stringify({ comentario: body.comentario, id_usuario: currentUserId() }),
+    }),
+
+  addComment: (id: number, body: { comentario: string; tipo_evento?: string }) =>
+    request<HistorialTicket>(`/tickets/${id}/comentarios`, {
+      method: 'POST',
+      body: JSON.stringify({ ...body, id_usuario: currentUserId() }),
+    }),
 
   getHistorial: (id: number) => {
-    if (MOCK_MODE) {
-      return delay().then(() => _historial[id] || []);
-    }
+    if (MOCK_MODE) return delay().then(() => MOCK_HISTORIAL[id] || []);
     return request<HistorialTicket[]>(`/tickets/${id}/historial`);
   },
 
   getEstados: () => {
     if (MOCK_MODE) return delay().then(() => MOCK_ESTADOS);
     return request<EstadoTicket[]>('/estados');
-  }
+  },
 };
 
+// ─── CATÁLOGOS ──────────────────────────────────────────────────────────────────
+export const catalogApi = {
+  getCategorias: () => request<CategoriaTicket[]>('/categorias'),
+  getPrioridades: () => request<Prioridad[]>('/prioridades'),
+};
 
-// ─── NUEVO: OBJETO SLA SEPARADO PARA TU VISTA DE GESTIÓN SLA ──────────────────
+// ─── SLA ───────────────────────────────────────────────────────────────────────
 export const slaApi = {
-  // Trae todos los SLA para llenar la tabla
   getAll: () => {
     if (MOCK_MODE) return delay().then(() => MOCK_SLA);
     return request<SLA[]>('/sla');
   },
+  update: (id: number, data: { tiempo_resolucion_horas: number }) =>
+    request<SLA>(`/sla/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  delete: (id: number) => request<void>(`/sla/${id}`, { method: 'DELETE' }),
+  create: (data: {
+    id_categoria: number;
+    id_prioridad: number;
+    tiempo_resolucion_horas: number;
+    tiempo_atencion_horas?: number;
+  }) => request<SLA>('/sla', { method: 'POST', body: JSON.stringify(data) }),
+  cambiarEstado: (id: number, activo: boolean) =>
+    request<SLA>(`/sla/${id}/estado?activo=${activo}`, { method: 'PATCH' }),
+};
 
-  // Método PUT para guardar los cambios que edites en las horas
-  update: (id: number, data: { tiempo_resolucion_horas: number }) => {
-    return request<SLA>(`/sla/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
+// ─── DASHBOARD ──────────────────────────────────────────────────────────────────
+export interface DashboardResumen {
+  total: number;
+  abiertos: number;
+  asignados: number;
+  en_proceso: number;
+  pendientes: number;
+  resueltos: number;
+  cerrados: number;
+  vencidos: number;
+  cumplimiento_sla_porcentaje: number;
+  tasa_resolucion_porcentaje: number;
+  tiempo_promedio_atencion_horas: number;
+  tiempo_promedio_resolucion_horas: number;
+  por_estado: { codigo: string; nombre: string; cantidad: number }[];
+  por_prioridad: { nivel: string; color_hex: string; cantidad: number }[];
+  carga_tecnicos: { id_tecnico: number; nombre: string; tickets_activos: number }[];
+  top_tecnicos: { id_usuario: number; nombre: string; cantidad: number }[];
+  top_clientes: { id_usuario: number; nombre: string; cantidad: number }[];
+}
+
+export const dashboardApi = {
+  get: () => request<DashboardResumen>('/dashboard'),
+};
+
+// ─── EXPORTACIÓN (Excel / PDF) ───────────────────────────────────────────────
+/** Descarga un archivo binario protegido por token y dispara la descarga. */
+async function downloadFile(path: string, filename: string, params?: Record<string, unknown>) {
+  const token = authToken();
+  const qs = new URLSearchParams(
+    Object.entries(params || {})
+      .filter(([, v]) => v !== undefined && v !== null && v !== '' && v !== 'todos')
+      .map(([k, v]) => [k, String(v)])
+  ).toString();
+  const res = await fetch(`${BASE_URL}${path}${qs ? `?${qs}` : ''}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new Error('No se pudo exportar el reporte');
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export const exportApi = {
+  ticketsExcel: (params?: Record<string, unknown>) =>
+    downloadFile('/tickets/export/excel', 'tickets.xlsx', params),
+  ticketsPdf: (params?: Record<string, unknown>) =>
+    downloadFile('/tickets/export/pdf', 'tickets.pdf', params),
+};
+
+// ─── ADJUNTOS (evidencias) ───────────────────────────────────────────────────
+export interface Adjunto {
+  id_adjunto: number;
+  id_ticket: number;
+  nombre_archivo: string;
+  tipo_contenido: string;
+  tamanio_bytes: number;
+  id_usuario_subida: number | null;
+  fecha_subida: string;
+}
+
+export const adjuntosApi = {
+  list: (idTicket: number) => request<Adjunto[]>(`/tickets/${idTicket}/adjuntos`),
+
+  upload: async (idTicket: number, file: File): Promise<Adjunto> => {
+    const token = authToken();
+    const uid = currentUserId();
+    const fd = new FormData();
+    fd.append('archivo', file);
+    const url = `${BASE_URL}/tickets/${idTicket}/adjuntos${uid ? `?idUsuario=${uid}` : ''}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: fd,
     });
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(txt ? (JSON.parse(txt).message ?? 'Error al subir') : 'Error al subir');
+    }
+    return res.json();
   },
 
-  // Método DELETE por si decides borrar alguna regla de SLA
-  delete: (id: number) => {
-    return request<void>(`/sla/${id}`, {
-      method: 'DELETE',
-    });
-  }
+  download: (idAdjunto: number, filename: string) =>
+    downloadFile(`/adjuntos/${idAdjunto}/descargar`, filename),
+};
+
+// ─── AUDITORÍA (solo Administrador) ──────────────────────────────────────────
+export interface Auditoria {
+  id_auditoria: number;
+  id_usuario: number | null;
+  usuario: string;
+  accion: string;
+  entidad: string;
+  detalle: string;
+  ip: string;
+  fecha: string;
+}
+
+export const auditApi = {
+  list: (params?: { accion?: string; idUsuario?: number }) => {
+    const qs = new URLSearchParams(
+      Object.entries(params || {})
+        .filter(([, v]) => v !== undefined && v !== null && v !== '')
+        .map(([k, v]) => [k, String(v)])
+    ).toString();
+    return request<Auditoria[]>(`/auditoria${qs ? `?${qs}` : ''}`);
+  },
 };

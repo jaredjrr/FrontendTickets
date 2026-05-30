@@ -1,3 +1,19 @@
+/**
+ * Vista reducida de un usuario tal como la anida el backend dentro de un ticket
+ * o un evento de historial (coincide con UsuarioMiniDTO, en snake_case).
+ */
+export interface Usuario {
+  id_usuario: number;
+  nombre: string;
+  apellido: string;
+  email: string;
+  id_area?: number | null;
+  id_rol?: number | null;
+  activo: boolean;
+  creado_en?: string | null;
+  ultimo_acceso?: string | null;
+}
+
 export interface Rol {
   idRol: number;
   nombre: string;
@@ -26,6 +42,8 @@ export interface UsuarioSesion {
   nombreRol: string;
   idArea: number;
   activo: boolean;
+  /** Token JWT devuelto por el backend al iniciar sesión. */
+  token?: string;
 }
 
 export interface Prioridad {

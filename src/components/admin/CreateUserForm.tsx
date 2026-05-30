@@ -15,7 +15,7 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 
 // Esquema simplificado solo para el campo de Rol
 const formSchema = z.object({
-  idRol: z.string({ required_error: 'Debe seleccionar un rol.' }).min(1, 'Debe seleccionar un rol.'),
+  idRol: z.string().min(1, 'Debe seleccionar un rol.'),
 });
 
 type FormData = z.infer<typeof formSchema>;

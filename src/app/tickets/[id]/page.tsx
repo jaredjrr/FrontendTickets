@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import AppLayout from '@/components/layout/AppLayout';
-import { ticketsApi } from '@/lib/api';
+import { useAuth } from '@/hooks/useAuth';
+import { ticketsApi, adjuntosApi, Adjunto } from '@/lib/api';
 import { Ticket, HistorialTicket } from '@/types';
 import { formatDate, timeAgo, getSLAStatus, getPrioridadColor, getEstadoColor } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -20,6 +21,8 @@ import {
   Loader2,
   CheckCircle2,
   Calendar,
+  Paperclip,
+  Download,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -39,6 +42,7 @@ import { Separator } from '@/components/ui/separator';
 export default function TicketDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
+  const { user, isAdmin, isTecnico, isUsuario, isLoading: authLoading } = useAuth();
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const [historial, setHistorial] = useState<HistorialTicket[]>([]);
   const [loading, setLoading] = useState(true);
@@ -47,18 +51,43 @@ export default function TicketDetailPage() {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [closeDialog, setCloseDialog] = useState(false);
   const [closeComment, setCloseComment] = useState('');
+  const [adjuntos, setAdjuntos] = useState<Adjunto[]>([]);
+  const [subiendo, setSubiendo] = useState(false);
 
   const ticketId = Number(id);
 
   useEffect(() => {
+    if (authLoading) return;
+    if (!user) {
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
     Promise.all([
       ticketsApi.getById(ticketId),
       ticketsApi.getHistorial(ticketId),
+      adjuntosApi.list(ticketId).catch(() => [] as Adjunto[]),
     ])
-      .then(([t, h]) => { setTicket(t); setHistorial(h); })
+      .then(([t, h, a]) => {
+        const canView =
+          isAdmin ||
+          (isTecnico && t.id_usuario_tecnico === user.id) ||
+          (isUsuario && t.id_usuario_solicitante === user.id);
+
+        if (!canView) {
+          toast.error('No tienes acceso a este ticket');
+          router.replace('/tickets');
+          return;
+        }
+
+        setTicket(t);
+        setHistorial(h);
+        setAdjuntos(a);
+      })
       .catch(() => toast.error('Error al cargar el ticket'))
       .finally(() => setLoading(false));
-  }, [ticketId]);
+  }, [authLoading, user, isAdmin, isTecnico, isUsuario, router, ticketId]);
 
   const handleAtender = async () => {
     setActionLoading('atender');
@@ -108,6 +137,22 @@ export default function TicketDetailPage() {
     }
   };
 
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setSubiendo(true);
+    try {
+      await adjuntosApi.upload(ticketId, file);
+      setAdjuntos(await adjuntosApi.list(ticketId));
+      toast.success('Archivo adjuntado');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Error al subir');
+    } finally {
+      setSubiendo(false);
+      e.target.value = '';
+    }
+  };
+
   if (loading) {
     return (
       <AppLayout>
@@ -131,8 +176,10 @@ export default function TicketDetailPage() {
 
   const sla = getSLAStatus(ticket);
   const estado = ticket.estado?.codigo;
-  const canAtender = estado === 'ABIERTO';
-  const canCerrar = estado === 'ABIERTO' || estado === 'EN_ATENCION';
+  const canManageTicket = isAdmin || (isTecnico && ticket.id_usuario_tecnico === user?.id);
+  const canAtender = canManageTicket && (estado === 'ABIERTO' || estado === 'ASIGNADO');
+  const canCerrar = canManageTicket && (estado === 'ASIGNADO' || estado === 'EN_PROCESO' || estado === 'PENDIENTE');
+  const canConfirmResolution = isUsuario && user?.id === ticket.id_usuario_solicitante && estado === 'RESUELTO';
 
   return (
     <AppLayout>
@@ -169,7 +216,7 @@ export default function TicketDetailPage() {
           </div>
 
           {/* Actions */}
-          {!ticket.estado?.es_terminal && (
+          {!ticket.estado?.es_terminal && canManageTicket && (
             <div className="flex gap-2 shrink-0">
               {canAtender && (
                 <Button
@@ -239,6 +286,41 @@ export default function TicketDetailPage() {
               </Card>
             )}
 
+            {/* Evidencias / Adjuntos */}
+            <Card className="bg-slate-900/60 border-slate-800">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm font-medium text-slate-400 flex items-center gap-2">
+                  <Paperclip className="w-4 h-4" />
+                  Evidencias ({adjuntos.length})
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {adjuntos.length === 0 && (
+                  <p className="text-slate-600 text-sm">Sin archivos adjuntos</p>
+                )}
+                {adjuntos.map((a) => (
+                  <button
+                    key={a.id_adjunto}
+                    onClick={() => adjuntosApi.download(a.id_adjunto, a.nombre_archivo)}
+                    className="flex items-center gap-2 text-sm text-cyan-400 hover:text-cyan-300 w-full text-left"
+                  >
+                    <Download className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{a.nombre_archivo}</span>
+                    <span className="text-slate-600 text-xs ml-auto shrink-0">
+                      {Math.round((a.tamanio_bytes ?? 0) / 1024)} KB
+                    </span>
+                  </button>
+                ))}
+                <label className="block">
+                  <input type="file" onChange={handleUpload} disabled={subiendo} className="hidden" />
+                  <span className="inline-flex items-center gap-2 px-3 py-2 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm text-slate-300 cursor-pointer">
+                    {subiendo ? <Loader2 className="w-4 h-4 animate-spin" /> : <Paperclip className="w-4 h-4" />}
+                    Adjuntar archivo
+                  </span>
+                </label>
+              </CardContent>
+            </Card>
+
             {/* Historial */}
             <Card className="bg-slate-900/60 border-slate-800">
               <CardHeader className="pb-3">
@@ -278,7 +360,7 @@ export default function TicketDetailPage() {
                 ))}
 
                 {/* Conformity area when ticket is RESUELTO */}
-                {ticket.estado?.codigo === 'RESUELTO' && (
+                {canConfirmResolution && (
                   <div className="mt-4 p-4 bg-slate-800 rounded">
                     <h4 className="text-sm font-medium text-slate-200">Conformidad</h4>
                     <p className="text-slate-400 text-sm mt-2">Revisa la solución aplicada por el técnico y confirma si estás conforme.</p>

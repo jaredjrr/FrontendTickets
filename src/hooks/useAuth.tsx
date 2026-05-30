@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { authApi } from '@/lib/api';
+import { isAdminUser, isClienteUser, isTecnicoUser } from '@/lib/roles';
 import { UsuarioSesion } from '@/types';
 
 interface AuthContextType {
@@ -34,6 +35,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const res = await authApi.login({ identifier, password });
     const usuario = res as UsuarioSesion;
     if (!usuario?.id) throw new Error('Credenciales incorrectas');
+    // Se persiste el token JWT por separado para enviarlo en cada petición.
+    if (usuario.token) localStorage.setItem('auth_token', usuario.token);
     localStorage.setItem('auth_user', JSON.stringify(usuario));
     setUser(usuario);
     return usuario;
@@ -41,6 +44,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = () => {
     localStorage.removeItem('auth_user');
+    localStorage.removeItem('auth_token');
     setUser(null);
     window.location.href = '/login';
   };
@@ -52,9 +56,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isLoading, 
         login, 
         logout, 
-        isAdmin: !!user && user.idRol === 1, 
-        isTecnico: !!user && user.idRol === 2,
-        isUsuario: !!user && user.idRol === 3 
+        isAdmin: isAdminUser(user), 
+        isTecnico: isTecnicoUser(user),
+        isUsuario: isClienteUser(user) 
       }}
     >
       {children}

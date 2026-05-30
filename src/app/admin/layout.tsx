@@ -1,19 +1,29 @@
 'use client';
 
 import { useAuth } from '@/hooks/useAuth';
-import { useRouter } from 'next/navigation';
+import { canAccessPath, getDefaultRouteByRole } from '@/lib/roles';
+import { useRouter, usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Home, BarChart, Users, LogOut, Menu, X } from 'lucide-react';
+import { Home, BarChart, Users, LogOut, Menu, X, ShieldCheck, Ticket as TicketIcon, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/cn';
 
 const navItems = [
   { href: '/admin/dashboard', label: 'Dashboard', icon: Home },
-  { href: '/admin/users', label: 'Crear Usuarios', icon: Users },
-  { href: '/sla', label: 'Gestión SLA', icon: BarChart },
+  { href: '/tickets', label: 'Tickets', icon: TicketIcon },
+  { href: '/admin/users', label: 'Crear usuarios', icon: Users },
+  { href: '/sla', label: 'Gestion SLA', icon: BarChart },
+  { href: '/admin/auditoria', label: 'Auditoria', icon: ShieldCheck },
 ];
+
+function LoadingScreen() {
+  return (
+    <div className="flex h-screen items-center justify-center bg-slate-950">
+      <Loader2 className="w-8 h-8 animate-spin text-cyan-500" />
+    </div>
+  );
+}
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const { user, isLoading, isAdmin, logout } = useAuth();
@@ -22,50 +32,59 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [isSidebarOpen, setSidebarOpen] = useState(false);
 
   useEffect(() => {
-    if (!isLoading && !isAdmin) {
+    if (isLoading) return;
+    if (!user) {
       router.replace('/login');
+      return;
     }
-  }, [user, isLoading, isAdmin, router]);
+    if (!isAdmin || !canAccessPath(pathname, user)) {
+      router.replace(getDefaultRouteByRole(user));
+    }
+  }, [user, isLoading, isAdmin, pathname, router]);
 
-  if (isLoading || !isAdmin) {
-    return (
-      <div className="flex h-screen items-center justify-center bg-slate-950">
-        <p className="text-white">Cargando...</p>
-      </div>
-    );
+  if (isLoading || !user || !isAdmin || !canAccessPath(pathname, user)) {
+    return <LoadingScreen />;
   }
+
+  const renderNav = (mobile = false) => (
+    <nav className="flex flex-col gap-2">
+      {navItems.map((item) => (
+        <Link
+          key={item.label}
+          href={item.href}
+          onClick={() => mobile && setSidebarOpen(false)}
+          className={cn(
+            'flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white',
+            (pathname === item.href || pathname.startsWith(item.href + '/')) && 'bg-slate-800 text-white'
+          )}
+        >
+          <item.icon className="h-5 w-5" />
+          {item.label}
+        </Link>
+      ))}
+      {mobile && (
+        <Button onClick={logout} variant="ghost" className="w-full justify-start text-slate-300 hover:text-white hover:bg-slate-800 mt-4">
+          <LogOut className="mr-3 h-5 w-5" /> Cerrar sesion
+        </Button>
+      )}
+    </nav>
+  );
 
   return (
     <div className="flex min-h-screen bg-slate-900 font-dm">
-      {/* Sidebar para Desktop */}
       <aside className="hidden md:flex w-64 flex-col bg-slate-950 p-4 border-r border-slate-800/50">
         <div className="flex items-center gap-2 mb-10 px-2">
           <span className="w-8 h-8 rounded-full bg-red-500/20 border border-red-500" />
           <h1 className="text-xl font-bold text-white tracking-wide font-syne">Admin Panel</h1>
         </div>
-        <nav className="flex flex-col gap-2">
-          {navItems.map((item) => (
-            <Link
-              key={item.label}
-              href={item.href}
-              className={cn(
-                'flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white',
-                pathname === item.href && 'bg-slate-800 text-white'
-              )}
-            >
-              <item.icon className="h-5 w-5" />
-              {item.label}
-            </Link>
-          ))}
-        </nav>
+        {renderNav()}
         <div className="mt-auto">
           <Button onClick={logout} variant="ghost" className="w-full justify-start text-slate-300 hover:text-white hover:bg-slate-800">
-            <LogOut className="mr-3 h-5 w-5" /> Cerrar Sesión
+            <LogOut className="mr-3 h-5 w-5" /> Cerrar sesion
           </Button>
         </div>
       </aside>
 
-      {/* Contenido Principal y Header para Móvil */}
       <div className="flex flex-1 flex-col">
         <header className="md:hidden flex items-center justify-between bg-slate-950 p-4 border-b border-slate-800/50">
           <h1 className="text-lg font-bold text-white">Admin Panel</h1>
@@ -74,36 +93,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           </Button>
         </header>
 
-        {/* Sidebar para Móvil */}
         {isSidebarOpen && (
           <aside className="md:hidden bg-slate-950 p-4 border-b border-slate-800/50">
-            <nav className="flex flex-col gap-2">
-              {navItems.map((item) => (
-                <Link
-                  key={item.label}
-                  href={item.href}
-                  onClick={() => setSidebarOpen(false)}
-                  className={cn(
-                    'flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white',
-                    pathname === item.href && 'bg-slate-800 text-white'
-                  )}
-                >
-                  <item.icon className="h-5 w-5" />
-                  {item.label}
-                </Link>
-              ))}
-              <Button onClick={logout} variant="ghost" className="w-full justify-start text-slate-300 hover:text-white hover:bg-slate-800 mt-4">
-                <LogOut className="mr-3 h-5 w-5" /> Cerrar Sesión
-              </Button>
-            </nav>
+            {renderNav(true)}
           </aside>
         )}
 
-        {/* CONTENIDO CORREGIDO: w-full sin límites max-w-7xl */}
         <main className="flex-1 p-6 lg:p-8 bg-slate-900 w-full">
-          <div className="w-full">
-            {children}
-          </div>
+          <div className="w-full">{children}</div>
         </main>
       </div>
     </div>

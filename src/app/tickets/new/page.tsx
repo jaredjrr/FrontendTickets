@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import AppLayout from '@/components/layout/AppLayout';
+import { useAuth } from '@/hooks/useAuth';
 import { ticketsApi } from '@/lib/api';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -12,6 +13,7 @@ import Link from 'next/link';
 
 export default function NewTicketPage() {
   const router = useRouter();
+  const { user } = useAuth();
   const [step, setStep] = useState(1);
   const [categoria, setCategoria] = useState(1);
   const [prioridad, setPrioridad] = useState(1);
@@ -24,12 +26,14 @@ export default function NewTicketPage() {
   const prev = () => setStep((s) => Math.max(1, s - 1));
 
   const handleSubmit = async () => {
+    if (!user) {
+      toast.error('Debes iniciar sesion');
+      return;
+    }
     setLoading(true);
     try {
-      const stored = localStorage.getItem('auth_user');
-      const currentUser = stored ? JSON.parse(stored) : null;
       const payload = {
-        id_usuario_solicitante: currentUser?.id || 0,
+        id_usuario_solicitante: user.id,
         id_categoria: categoria,
         id_prioridad: prioridad,
         titulo,

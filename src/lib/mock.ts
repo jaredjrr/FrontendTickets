@@ -89,7 +89,7 @@ export const MOCK_TICKETS: Ticket[] = [
     usuario_solicitante: { id_usuario: 6, nombre: 'Carlos', apellido: 'Ríos', email: 'carlos@serpost.pe', id_area: 2, id_rol: 3, activo: true, creado_en: hAgo(300), ultimo_acceso: null },
     categoria: { id_categoria: 2, nombre: 'Software', tipo: 'SOPORTE', activo: true },
     prioridad: { id_prioridad: 2, nivel: 'ALTA', color_hex: 'f97316' },
-    estado: { id_estado: 2, codigo: 'EN_ATENCION', nombre: 'En atención', es_terminal: false },
+    estado: { id_estado: 2, codigo: 'EN_PROCESO', nombre: 'En proceso', es_terminal: false},
   },
   {
     id_ticket: 1003,
@@ -192,7 +192,7 @@ export const MOCK_HISTORIAL: Record<number, HistorialTicket[]> = {
 
 export const MOCK_ESTADOS: EstadoTicket[] = [
   { id_estado: 1, codigo: 'ABIERTO', nombre: 'Abierto', es_terminal: false },
-  { id_estado: 2, codigo: 'EN_ATENCION', nombre: 'En atención', es_terminal: false },
+  { id_estado: 2, codigo: 'EN_PROCESO', nombre: 'En proceso', es_terminal: false},
   { id_estado: 3, codigo: 'CERRADO', nombre: 'Cerrado', es_terminal: true },
   { id_estado: 4, codigo: 'RESUELTO', nombre: 'Resuelto', es_terminal: true },
 ];

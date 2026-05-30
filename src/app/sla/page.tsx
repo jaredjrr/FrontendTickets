@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import AppLayout from '@/components/layout/AppLayout';
+import { useAuth } from '@/hooks/useAuth';
 import { slaApi } from '@/lib/api';
 import { SLA } from '@/types';
 import { toast } from 'sonner';
@@ -48,6 +49,7 @@ import {
 import { Label } from '@/components/ui/label';
 
 export default function SLAPage() {
+  const { isAdmin, isLoading: authLoading } = useAuth();
   const [slas, setSlas] = useState<SLA[]>([]);
   const [loading, setLoading] = useState(true);
   const [editDialog, setEditDialog] = useState<{ open: boolean; sla: SLA | null }>({ open: false, sla: null });
@@ -56,11 +58,17 @@ export default function SLAPage() {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    if (authLoading) return;
+    if (!isAdmin) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     slaApi.getAll()
       .then(setSlas)
       .catch(() => toast.error('Error al cargar SLAs'))
       .finally(() => setLoading(false));
-  }, []);
+  }, [authLoading, isAdmin]);
 
   const openEdit = (sla: SLA) => {
     setEditDialog({ open: true, sla });

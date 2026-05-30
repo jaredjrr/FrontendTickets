@@ -2,9 +2,11 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import AppLayout from '@/components/layout/AppLayout';
-import { ticketsApi } from '@/lib/api';
+import { useAuth } from '@/hooks/useAuth';
+import { ticketsApi, exportApi } from '@/lib/api';
 import { Ticket } from '@/types';
 import { getSLAStatus, formatDate, getPrioridadColor, getEstadoColor } from '@/lib/utils';
+import { toast } from 'sonner';
 import Link from 'next/link';
 import {
   Search,
@@ -14,6 +16,8 @@ import {
   SlidersHorizontal,
   Clock,
   AlertCircle,
+  FileSpreadsheet,
+  FileText,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -30,33 +34,35 @@ import { Card, CardContent } from '@/components/ui/card';
 const ESTADO_OPTIONS = [
   { value: 'todos', label: 'Todos los estados' },
   { value: 'ABIERTO', label: 'Abierto' },
-  { value: 'EN_ATENCION', label: 'En atención' },
-  { value: 'CERRADO', label: 'Cerrado' },
+  { value: 'ASIGNADO', label: 'Asignado' },
+  { value: 'EN_PROCESO', label: 'En proceso' },
+  { value: 'PENDIENTE', label: 'Pendiente' },
   { value: 'RESUELTO', label: 'Resuelto' },
+  { value: 'CERRADO', label: 'Cerrado' },
 ];
 
 export default function TicketsPage() {
+  const { user, isAdmin, isTecnico, isUsuario } = useAuth();
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [estadoFilter, setEstadoFilter] = useState('todos');
 
   const fetchTickets = useCallback(async () => {
+    if (!user) return;
     setLoading(true);
     try {
-      const params = estadoFilter !== 'todos' ? { estado: estadoFilter } : {};
-      const res = await ticketsApi.getAssigned({ ...params, per_page: 100 });
-      // If the user is a final user, show only their tickets
-      // useAuth is client-only; import here
-      const stored = localStorage.getItem('auth_user');
-      const currentUser = stored ? JSON.parse(stored) : null;
+      const params: { estado?: string; idTecnico?: number; per_page: number } = { per_page: 100 };
+      if (estadoFilter !== 'todos') params.estado = estadoFilter;
+      if (isTecnico) params.idTecnico = user.id;
+      const res = await ticketsApi.getAssigned(params);
       let data = res.data;
-      if (currentUser && currentUser.idRol === 3) data = data.filter((t) => t.id_usuario_solicitante === currentUser.id);
+      if (isUsuario) data = data.filter((t) => t.id_usuario_solicitante === user.id);
       setTickets(data);
     } finally {
       setLoading(false);
     }
-  }, [estadoFilter]);
+  }, [estadoFilter, user, isTecnico, isUsuario]);
 
   useEffect(() => { fetchTickets(); }, [fetchTickets]);
 
@@ -66,21 +72,60 @@ export default function TicketsPage() {
     String(t.id_ticket).includes(search)
   );
 
+  // Construye los filtros para la exportación (el cliente solo exporta los suyos).
+  const exportParams = (): Record<string, unknown> => {
+    const p: Record<string, unknown> = {};
+    if (estadoFilter !== 'todos') p.estado = estadoFilter;
+    if (user && isTecnico) p.idTecnico = user.id;
+    if (user && isUsuario) p.idSolicitante = user.id;
+    return p;
+  };
+
+  const handleExport = async (tipo: 'excel' | 'pdf') => {
+    try {
+      if (tipo === 'excel') await exportApi.ticketsExcel(exportParams());
+      else await exportApi.ticketsPdf(exportParams());
+    } catch {
+      toast.error('No se pudo exportar el reporte');
+    }
+  };
+
+  const canCreateTicket = Boolean(isAdmin || isUsuario);
+  const title = isTecnico ? 'Tickets asignados' : isAdmin ? 'Tickets' : 'Mis Tickets';
+
   return (
     <AppLayout>
-      <div className="p-6 lg:p-8 flex items-center justify-end">
-        <Link href="/tickets/new">
-          <Button className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold">Nuevo ticket</Button>
-        </Link>
-      </div>
+      {canCreateTicket && (
+        <div className="p-6 lg:p-8 flex items-center justify-end">
+          <Link href="/tickets/new">
+            <Button className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold">Nuevo ticket</Button>
+          </Link>
+        </div>
+      )}
       <div className="p-6 lg:p-8 space-y-6">
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h1 className="font-syne text-2xl font-bold text-white">Mis Tickets</h1>
+            <h1 className="font-syne text-2xl font-bold text-white">{title}</h1>
             <p className="text-slate-400 text-sm mt-0.5">
               {filtered.length} ticket{filtered.length !== 1 ? 's' : ''} encontrados
             </p>
+          </div>
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              onClick={() => handleExport('excel')}
+              className="border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/10 gap-2"
+            >
+              <FileSpreadsheet className="w-4 h-4" /> Excel
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => handleExport('pdf')}
+              className="border-red-500/40 text-red-400 hover:bg-red-500/10 gap-2"
+            >
+              <FileText className="w-4 h-4" /> PDF
+            </Button>
           </div>
         </div>
 

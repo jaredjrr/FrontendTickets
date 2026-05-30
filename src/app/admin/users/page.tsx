@@ -21,8 +21,10 @@ const formSchema = z.object({
   apellido: z.string().min(2, 'El apellido es requerido'),
   email: z.string().email('Email inválido'),
   password: z.string().min(8, 'La contraseña debe tener al menos 8 caracteres'),
-  idRol: z.string({ required_error: 'Debe seleccionar un rol.' }).min(1, 'Debe seleccionar un rol.'),
-  idArea: z.string({ required_error: 'Debe seleccionar un área.' }).min(1, 'Debe seleccionar un área.'),
+  // Zod 4: el caso "no seleccionado" se cubre con .min(1) sobre el string vacío
+  // de defaultValues (en Zod 4 ya no existe la opción `required_error`).
+  idRol: z.string().min(1, 'Debe seleccionar un rol.'),
+  idArea: z.string().min(1, 'Debe seleccionar un área.'),
 });
 
 type FormData = z.infer<typeof formSchema>;

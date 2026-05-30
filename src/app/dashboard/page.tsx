@@ -24,28 +24,33 @@ import { Progress } from '@/components/ui/progress';
 interface Stats {
   total: number;
   abiertos: number;
-  en_atencion: number;
+  en_proceso: number;
   cerrados: number;
   vencidos: number;
 }
 
 export default function DashboardPage() {
-  const { user } = useAuth();
+  const { user, isTecnico, isLoading: authLoading } = useAuth();
   const [tickets, setTickets] = useState<Ticket[]>([]);
-  const [stats, setStats] = useState<Stats>({ total: 0, abiertos: 0, en_atencion: 0, cerrados: 0, vencidos: 0 });
+  const [stats, setStats] = useState<Stats>({ total: 0, abiertos: 0, en_proceso: 0, cerrados: 0, vencidos: 0 });
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    ticketsApi.getAssigned({ per_page: 50 })
+    if (authLoading) return;
+    if (!user || !isTecnico) {
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    ticketsApi.getAssigned({ idTecnico: user.id, per_page: 50 })
       .then((res) => {
-        let data = res.data;
-        // If user is a final user, show only tickets created by them
-        if (user?.idRol === 3) data = data.filter((t) => t.id_usuario_solicitante === user.id);
+        const data = res.data;
         setTickets(data);
         setStats({
           total: data.length,
           abiertos: data.filter((t) => t.estado?.codigo === 'ABIERTO').length,
-          en_atencion: data.filter((t) => t.estado?.codigo === 'EN_ATENCION').length,
+          en_proceso: data.filter((t) => t.estado?.codigo === 'EN_PROCESO').length,
           cerrados: data.filter((t) => t.estado?.es_terminal).length,
           vencidos: data.filter((t) => {
             if (!t.sla_vencimiento || t.estado?.es_terminal) return false;
@@ -54,7 +59,7 @@ export default function DashboardPage() {
         });
       })
       .finally(() => setLoading(false));
-  }, []);
+  }, [authLoading, user, isTecnico]);
 
   const urgentes = tickets
     .filter((t) => !t.estado?.es_terminal && t.sla_vencimiento)
@@ -63,7 +68,7 @@ export default function DashboardPage() {
 
   const STAT_CARDS = [
     { label: 'Total asignados', value: stats.total, icon: TicketIcon, color: 'text-cyan-400', bg: 'bg-cyan-500/10 border-cyan-500/20' },
-    { label: 'En atención', value: stats.en_atencion, icon: TrendingUp, color: 'text-amber-400', bg: 'bg-amber-500/10 border-amber-500/20' },
+    { label: 'En proceso', value: stats.en_proceso, icon: TrendingUp, color: 'text-amber-400', bg: 'bg-amber-500/10 border-amber-500/20' },
     { label: 'Abiertos', value: stats.abiertos, icon: Clock, color: 'text-blue-400', bg: 'bg-blue-500/10 border-blue-500/20' },
     { label: 'SLA Vencidos', value: stats.vencidos, icon: AlertTriangle, color: 'text-red-400', bg: 'bg-red-500/10 border-red-500/20' },
   ];
@@ -79,12 +84,6 @@ export default function DashboardPage() {
           <p className="text-slate-400 mt-1 text-sm">
             Aquí tienes un resumen de tus tickets asignados
           </p>
-        </div>
-
-        <div className="flex items-center justify-end">
-          <Link href="/tickets/new">
-            <Button className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold">Nuevo ticket</Button>
-          </Link>
         </div>
 
         {loading ? (
